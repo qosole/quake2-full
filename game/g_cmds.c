@@ -900,6 +900,33 @@ void Cmd_PlayerList_f(edict_t *ent)
 }
 
 
+// OVERQUAKED BEGIN
+void spawn_guy_test(edict_t* ent)
+{
+	edict_t* guy;
+	vec3_t forward;
+
+	guy = G_Spawn();
+	guy->svflags = SVF_MONSTER;
+
+	VectorCopy(ent->s.origin, guy->s.origin);
+	VectorCopy(ent->s.origin, guy->s.old_origin);
+	//vectoangles(dir, bolt->s.angles);
+	//VectorScale(dir, speed, bolt->velocity);
+	//bolt->movetype = MOVETYPE_FLYMISSILE;
+	//bolt->clipmask = MASK_SHOT;
+	//bolt->solid = SOLID_BBOX;
+	//bolt->s.effects |= effect;
+	VectorClear(guy->mins);
+	VectorClear(guy->maxs);
+	guy->s.modelindex = gi.modelindex("models/objects/laser/tris.md2");
+
+	gi.linkentity(guy);
+}
+
+// OVERQUAKED END
+
+
 /*
 =================
 ClientCommand
