@@ -18,6 +18,7 @@ typedef struct
 void station_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf);
 void pantry_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf);
 void trash_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf);
+void oven_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf);
 
 // layout that i'm trying to make:
 /*
@@ -36,7 +37,7 @@ static station_t stations[] =
 	// left counter, front to back
 	{"station_pantry",	"Pantry",			"models/monsters/medic/tris.md2",		{-24, -24, -24}, {24, 24, 32},	173,	-154,	pantry_touch},
 	{"station_board",	"Cutting Board",	"models/monsters/berserk/tris.md2",		{-16, -16, -24}, {16, 16, 32},	58,		-154,	station_touch},
-	{"station_oven",	"Oven",				"models/monsters/gladiatr/tris.md2",	{-32, -32, -24}, {32, 32, 64},	-58,	-154,	station_touch},
+	{"station_oven",	"Oven",				"models/monsters/gladiatr/tris.md2",	{-32, -32, -24}, {32, 32, 64},	-58,	-154,	oven_touch},
 	{"station_pot",		"Pot",				"models/monsters/tank/tris.md2",		{-32, -32, -16}, {32, 32, 72},	-173,	-154,	station_touch},
 
 	// right counter, front to back
@@ -75,7 +76,8 @@ static char *state_names[] =
 	"Sliced ",
 	"Cooked ",
 	"Stirred ",
-	"Flipped "
+	"Flipped ",
+	"Burnt "
 };
 
 
@@ -170,6 +172,114 @@ void trash_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *su
 
 	gi.centerprintf (other, "Threw away %s", food_name (other->client->held_item, other->client->held_state));
 	set_held_item (other, ING_NONE, FOOD_RAW);
+}
+
+
+// makes a station glow a color, or stop glowing if color is 0
+// copied from G_SetClientEffects in p_view.c
+void set_station_glow (edict_t *self, int color)
+{
+	if (!self) return;
+
+	if (color)
+		self->s.effects |= EF_COLOR_SHELL;
+	else
+		self->s.effects &= ~EF_COLOR_SHELL;
+	self->s.renderfx = color;
+}
+
+
+// COOK MINIGAME
+// put raw meat in the oven, wait for it to cook, and take it out before it burns
+// yellow glow = cooking, green glow = cooked, red glow = burnt
+#define OVEN_COOK_TIME	8		// seconds until the food is cooked
+#define OVEN_BURN_TIME	6		// seconds after that until it burns
+
+// think function: the food was left in the oven for too long
+void oven_burn (edict_t *self)
+{
+	if (!self) return;
+
+	self->held_state = FOOD_BURNT;
+	set_station_glow (self, RF_SHELL_RED);
+
+	if (!self->activator) return;
+	gi.centerprintf (self->activator, "The %s burned!", ingredient_names[self->held_item]);
+}
+
+
+// think function: the food is ready, so start the timer for burning it
+void oven_done (edict_t *self)
+{
+	if (!self) return;
+
+	self->held_state = FOOD_COOKED;
+	set_station_glow (self, RF_SHELL_GREEN);
+
+	// timer copied from fire_grenade2 in g_weapon.c
+	self->nextthink = level.time + OVEN_BURN_TIME;
+	self->think = oven_burn;
+
+	if (!self->activator) return;
+	gi.centerprintf (self->activator, "The %s is cooked!", ingredient_names[self->held_item]);
+}
+
+
+void oven_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf)
+{
+	if (!self || !other) return;
+	if (!other->client) return;
+	if (!station_bumped (self)) return;
+
+	// the oven is empty: try to put food in
+	if (!self->held_item)
+	{
+		if (!other->client->held_item)
+		{
+			gi.centerprintf (other, "%s", self->message);
+			return;
+		}
+		if (other->client->held_item != ING_MEAT || other->client->held_state != FOOD_RAW)
+		{
+			gi.centerprintf (other, "You can't cook %s", food_name (other->client->held_item, other->client->held_state));
+			return;
+		}
+
+		self->held_item = other->client->held_item;
+		self->held_state = FOOD_RAW;
+		set_held_item (other, ING_NONE, FOOD_RAW);
+
+		// timer copied from fire_grenade2 in g_weapon.c
+		self->nextthink = level.time + OVEN_COOK_TIME;
+		self->think = oven_done;
+
+		self->activator = other;	// who to tell when it's done
+		set_station_glow (self, RF_SHELL_RED|RF_SHELL_GREEN);	// red + green = yellow
+		gi.centerprintf (other, "Cooking the %s...", ingredient_names[self->held_item]);
+		return;
+	}
+
+	// the food isn't ready yet
+	if (self->held_state == FOOD_RAW)
+	{
+		gi.centerprintf (other, "Still cooking");
+		return;
+	}
+
+	// the food is cooked or burnt: try to take it out
+	if (other->client->held_item)
+	{
+		gi.centerprintf (other, "Your hands are full");
+		return;
+	}
+
+	set_held_item (other, self->held_item, self->held_state);
+	gi.centerprintf (other, "%s", food_name (self->held_item, self->held_state));
+
+	self->held_item = ING_NONE;
+	self->held_state = FOOD_RAW;
+	self->nextthink = 0;	// cancel the burn timer
+	set_station_glow (self, 0);
 }
 
 

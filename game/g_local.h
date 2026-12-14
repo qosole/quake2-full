@@ -909,7 +909,8 @@ typedef enum
 	FOOD_SLICED,
 	FOOD_COOKED,
 	FOOD_STIRRED,
-	FOOD_FLIPPED
+	FOOD_FLIPPED,
+	FOOD_BURNT
 } foodstate_t;
 
 // player_state->stats[] index, continues the STAT_ list in q_shared.h
@@ -1155,5 +1156,11 @@ struct edict_s
 	// common data blocks
 	moveinfo_t		moveinfo;
 	monsterinfo_t	monsterinfo;
+
+	// OVERQUAKED BEGIN
+	// food that's inside a station (the player's own food is in gclient_t)
+	ingredient_t	held_item;		// ING_NONE = empty station
+	foodstate_t		held_state;
+	// OVERQUAKED END
 };
 
