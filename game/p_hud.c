@@ -315,13 +315,17 @@ void HelpComputer (edict_t *ent)
 
 	// send the layout
 	Com_sprintf (string, sizeof(string),
-		"xv 32 yv 8 picn help "			// background
-		"xv 202 yv 12 string2 \"%s\" "		// skill
-		"xv 0 yv 24 cstring2 \"%s\" "		// level name
-		"xv 0 yv 54 cstring2 \"%s\" "		// help 1
-		"xv 0 yv 110 cstring2 \"%s\" "		// help 2
-		"xv 50 yv 164 string2 \" kills     goals    secrets\" "
-		"xv 50 yv 172 string2 \"%3i/%3i     %i/%i       %i/%i\" ", 
+		// OVERQUAKED BEGIN
+		"xv 32 yv 8 picn inventory "	// background
+		"xv 0 yv 30 cstring2 \"OVERQUAKED\" "
+		"xv 56 yv 42 string \"Cook what customers order\nbefore they lose patience!\" "
+		"yv 62 string \"Walk into a station to use\nit. You can only carry one\nthing at a time.\" "
+		"yv 92 string2 \"Pantry\nBoard\nOven\nPot\nPan\" "
+		"xv 124 string \"tap for next food\nshoot to slice\ndon't let it burn\nstand near to stir\ncatch the food\" "
+		"xv 56 yv 136 string2 \"Plate\nSink\nCounter\nTrash\" "
+		"xv 124 string \"combine the food\nbump 5x to wash\nserve your order\nempty your hands\" "
+		"xv 0 yv 172 cstring2 \"Press F1 to close\" ",
+		// OVERQUAKED END
 		sk,
 		level.level_name,
 		game.helpmessage1,
