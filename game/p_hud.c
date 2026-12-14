@@ -508,6 +508,17 @@ void G_SetStats (edict_t *ent)
 	//
 	ent->client->ps.stats[STAT_FRAGS] = ent->client->resp.score;
 
+	// OVERQUAKED BEGIN
+	//
+	// held item
+	// copied from STAT_CHASE in G_SetSpectatorStats
+	//
+	if (ent->client->held_item)
+		ent->client->ps.stats[STAT_HELD] = CS_GENERAL + (ent - g_edicts) - 1;
+	else
+		ent->client->ps.stats[STAT_HELD] = 0;
+	// OVERQUAKED END
+
 	//
 	// help icon / current weapon if not shown
 	//

@@ -701,6 +701,18 @@ char *single_statusbar =
 "	xv	148 "
 "	pic	11 "
 "endif "
+
+// OVERQUAKED BEGIN
+// held item, copied from chase camera in dm_statusbar
+// 18 = STAT_HELD
+"if 18 "
+  "xv 0 "
+  "yb -68 "
+  "string \"Holding\" "
+  "xv 64 "
+  "stat_string 18 "
+"endif "
+// OVERQUAKED END
 ;
 
 char *dm_statusbar =

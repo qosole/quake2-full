@@ -901,29 +901,42 @@ void Cmd_PlayerList_f(edict_t *ent)
 
 
 // OVERQUAKED BEGIN
+// written by referencing g_weapon.c fire_blaster and p_weapon.c Blaster_Fire
+// spawns a guy entity a certain offset away from the player
 void spawn_guy_test(edict_t* ent)
 {
+	if (!ent || !ent->client) return;
+
 	edict_t* guy;
-	vec3_t forward;
+	vec3_t forward, right;
+	vec3_t start;
+	vec3_t offset;
+	vec3_t v;
+
+	// copied from p_weapon.c weapon_supershotgun_fire
+	// pitch and roll = 0 so looking up or down doesn't push the guy into the floor or the sky
+	v[PITCH] = 0;
+	v[YAW] = ent->client->v_angle[YAW];
+	v[ROLL] = 0;
+	AngleVectors(v, forward, right, NULL);
+
+	VectorSet(offset, 100, 50, 0);
+	G_ProjectSource(ent->s.origin, offset, forward, right, start);
 
 	guy = G_Spawn();
+	if (!guy) return;
 	guy->svflags = SVF_MONSTER;
 
-	VectorCopy(ent->s.origin, guy->s.origin);
-	VectorCopy(ent->s.origin, guy->s.old_origin);
-	//vectoangles(dir, bolt->s.angles);
-	//VectorScale(dir, speed, bolt->velocity);
-	//bolt->movetype = MOVETYPE_FLYMISSILE;
-	//bolt->clipmask = MASK_SHOT;
-	//bolt->solid = SOLID_BBOX;
-	//bolt->s.effects |= effect;
+	VectorCopy(start, guy->s.origin);
+	VectorCopy(start, guy->s.old_origin);
+	
 	VectorClear(guy->mins);
 	VectorClear(guy->maxs);
-	guy->s.modelindex = gi.modelindex("models/objects/laser/tris.md2");
+	guy->s.modelindex = gi.modelindex("models/monsters/gladiatr/tris.md2");
 
 	gi.linkentity(guy);
+	gi.cprintf(ent, PRINT_HIGH, "spawned guy\n");
 }
-
 // OVERQUAKED END
 
 
@@ -1017,6 +1030,8 @@ void ClientCommand (edict_t *ent)
 	// OVERQUAKED BEGIN
 	else if (Q_stricmp(cmd, "spawncook") == 0)
 		spawn_guy_test(ent);
+	else if (Q_stricmp(cmd, "startgame") == 0)
+		Cmd_StartGame_f(ent);
 	// OVERQUAKED END
 	else	// anything that doesn't match a command will be a chat
 		Cmd_Say_f (ent, false, true);

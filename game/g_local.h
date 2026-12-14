@@ -602,6 +602,13 @@ extern	gitem_t	itemlist[];
 void Cmd_Help_f (edict_t *ent);
 void Cmd_Score_f (edict_t *ent);
 
+// OVERQUAKED BEGIN
+//
+// g_overquaked.c
+//
+void Cmd_StartGame_f (edict_t *ent);
+// OVERQUAKED END
+
 //
 // g_items.c
 //
@@ -875,6 +882,40 @@ typedef struct
 	qboolean	spectator;			// client is a spectator
 } client_respawn_t;
 
+// OVERQUAKED BEGIN
+// everything the player can hold
+// must be in the same order as ingredient_names[] in g_overquaked.c
+typedef enum
+{
+	ING_NONE,			// empty hands
+	ING_LETTUCE,
+	ING_TOMATO,
+	ING_ONION,
+	ING_BREAD,
+	ING_CHEESE,
+	ING_MEAT,
+	ING_FISH,
+	ING_POTATO,
+	ING_EGG,
+	ING_RICE,
+	NUM_INGREDIENTS		// has to stay last
+} ingredient_t;
+
+// what's been done to an ingredient
+// must be in the same order as state_names[] in g_overquaked.c
+typedef enum
+{
+	FOOD_RAW,
+	FOOD_SLICED,
+	FOOD_COOKED,
+	FOOD_STIRRED,
+	FOOD_FLIPPED
+} foodstate_t;
+
+// player_state->stats[] index, continues the STAT_ list in q_shared.h
+#define	STAT_HELD		18		// configstring with the name of the held item, 0 = empty hands
+// OVERQUAKED END
+
 // this structure is cleared on each PutClientInServer(),
 // except for 'client->pers'
 struct gclient_s
@@ -959,6 +1000,11 @@ struct gclient_s
 
 	edict_t		*chase_target;		// player we are chasing
 	qboolean	update_chase;		// need to update chase info?
+
+	// OVERQUAKED BEGIN
+	ingredient_t	held_item;		// what the player is holding, ING_NONE = empty hands
+	foodstate_t		held_state;		// raw, sliced, cooked, etc.
+	// OVERQUAKED END
 };
 
 
