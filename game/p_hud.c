@@ -316,15 +316,23 @@ void HelpComputer (edict_t *ent)
 	// send the layout
 	Com_sprintf (string, sizeof(string),
 		// OVERQUAKED BEGIN
+		// string and string2 can't have \n in them, so every line of text needs its own yv
 		"xv 32 yv 8 picn inventory "	// background
 		"xv 0 yv 30 cstring2 \"OVERQUAKED\" "
-		"xv 56 yv 42 string \"Cook what customers order\nbefore they lose patience!\" "
-		"yv 62 string \"Walk into a station to use\nit. You can only carry one\nthing at a time.\" "
-		"yv 92 string2 \"Pantry\nBoard\nOven\nPot\nPan\" "
-		"xv 124 string \"tap for next food\nshoot to slice\ndon't let it burn\nstand near to stir\ncatch the food\" "
-		"xv 56 yv 136 string2 \"Plate\nSink\nCounter\nTrash\" "
-		"xv 124 string \"combine the food\nbump 5x to wash\nserve your order\nempty your hands\" "
-		"xv 0 yv 172 cstring2 \"Press F1 to close\" ",
+		"xv 52 yv 42 string \"Cook what customers order\" "
+		"yv 50 string \"before they lose patience!\" "
+		"yv 62 string \"Walk into a station to use\" "
+		"yv 70 string \"it. You can only carry one\" "
+		"yv 78 string \"thing at a time.\" "
+		"yv 92 string2 \"Pantry\" xv 112 string \"bump for ingredients\" "
+		"xv 52 yv 100 string2 \"Board\" xv 112 string \"shoot to slice\" "
+		"xv 52 yv 108 string2 \"Oven\" xv 112 string \"bump to cook\" "
+		"xv 52 yv 116 string2 \"Pot\" xv 112 string \"stand near to stir\" "
+		"xv 52 yv 124 string2 \"Pan\" xv 112 string \"catch the food\" "
+		"xv 52 yv 136 string2 \"Plate\" xv 112 string \"plate the order\" "
+		"xv 52 yv 144 string2 \"Sink\" xv 112 string \"bump 5x to wash\" "
+		"xv 52 yv 152 string2 \"Counter\" xv 112 string \"serve the order\" "
+		"xv 52 yv 160 string2 \"Trash\" xv 112 string \"empty your hands\" ",
 		// OVERQUAKED END
 		sk,
 		level.level_name,
