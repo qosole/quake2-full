@@ -476,12 +476,13 @@ void plate_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *su
 
 // CUSTOMERS
 // one customer at a time stands beside the Serving Counter, waiting for one dish
-// the next customer comes once the order is served, or once the customer gives up waiting
+// the next customer comes CUSTOMER_DELAY seconds after the order is served, or after the customer gives up waiting
 // the Serving Counter's think function runs once a second to bring them in and count down their patience
 // customers are misc_insane monsters that use these fields:
 //   held_item = the dish they ordered
 //   count = seconds of patience left
 #define CUSTOMER_PATIENCE	60		// seconds a customer waits for their order
+#define CUSTOMER_DELAY		3		// seconds between one customer leaving and the next one arriving
 #define CUSTOMER_SPOT		72		// how far to the player's right of the Serving Counter the customer stands
 
 
@@ -563,6 +564,8 @@ void spawn_customer (edict_t *self)
 	customer->held_item = recipes[rand() % NUM_RECIPES].dish;
 	customer->count = CUSTOMER_PATIENCE;
 	customer->s.event = EV_PLAYER_TELEPORT;	// teleport effect, copied from respawn in p_client.c
+
+	self->count = CUSTOMER_DELAY;	// how long to wait after this customer leaves
 }
 
 
@@ -577,11 +580,14 @@ void counter_think (edict_t *self)
 
 	customer = find_customer ();
 
-	// nobody's waiting, so bring in the next customer
-	// if something is in the way, this tries again next second
+	// nobody's waiting: count down, then bring in the next customer
+	// self->count = seconds until the next customer
+	// if something is in the way, spawn_customer tries again next second
 	if (!customer)
 	{
-		spawn_customer (self);
+		self->count--;
+		if (self->count <= 0)
+			spawn_customer (self);
 		update_order ();
 		return;
 	}
@@ -634,6 +640,7 @@ void counter_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *
 
 	customer_leave (customer);
 	update_order ();
+
 }
 
 
