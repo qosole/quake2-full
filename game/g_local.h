@@ -901,7 +901,8 @@ typedef enum
 	NUM_INGREDIENTS,	// has to stay right after the last ingredient
 
 	// finished dishes
-	DISH_BURGER = NUM_INGREDIENTS
+	DISH_BURGER = NUM_INGREDIENTS,
+	DISH_SALAD
 } ingredient_t;
 
 // what's been done to an ingredient

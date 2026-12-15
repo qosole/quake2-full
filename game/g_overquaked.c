@@ -20,6 +20,7 @@ void pantry_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *s
 void trash_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf);
 void oven_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf);
 void plate_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf);
+void board_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf);
 void counter_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf);
 void counter_think (edict_t *self);
 
@@ -42,7 +43,7 @@ static station_t stations[] =
 {
 	// left counter, front to back
 	{"station_pantry",	"Pantry",			"models/monsters/medic/tris.md2",		{-24, -24, -24}, {24, 24, 32},	173,	-154,	pantry_touch},
-	{"station_board",	"Cutting Board",	"models/monsters/berserk/tris.md2",		{-16, -16, -24}, {16, 16, 32},	58,		-154,	station_touch},
+	{"station_board",	"Cutting Board",	"models/monsters/berserk/tris.md2",		{-16, -16, -24}, {16, 16, 32},	58,		-154,	board_touch},
 	{"station_oven",	"Oven",				"models/monsters/gladiatr/tris.md2",	{-32, -32, -24}, {32, 32, 64},	-58,	-154,	oven_touch},
 	{"station_pot",		"Pot",				"models/monsters/tank/tris.md2",		{-32, -32, -16}, {32, 32, 72},	-173,	-154,	station_touch},
 
@@ -75,7 +76,8 @@ static char *ingredient_names[] =
 	"Rice",
 
 	// finished dishes
-	"Burger"
+	"Burger",
+	"Salad"
 };
 
 // must be in the same order as foodstate_t in g_local.h
@@ -98,8 +100,8 @@ typedef struct
 
 static recipe_t recipes[] =
 {
-	// TODO: change the cheese to FOOD_SLICED when the cutting board works
-	{DISH_BURGER,	{{ING_BREAD, FOOD_RAW}, {ING_MEAT, FOOD_COOKED}, {ING_CHEESE, FOOD_RAW}}},
+	{DISH_BURGER,	{{ING_BREAD, FOOD_RAW}, {ING_MEAT, FOOD_COOKED}, {ING_CHEESE, FOOD_SLICED}}},
+	{DISH_SALAD,	{{ING_LETTUCE, FOOD_SLICED}, {ING_TOMATO, FOOD_SLICED}, {ING_ONION, FOOD_SLICED}}},
 };
 
 #define NUM_RECIPES		(int)(sizeof(recipes) / sizeof(recipes[0]))
@@ -471,6 +473,102 @@ void plate_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *su
 
 	set_station_glow (self, RF_SHELL_RED|RF_SHELL_GREEN);	// red + green = yellow
 	print_plate (self, other);
+}
+
+
+// SLICE MINIGAME
+// put food on the cutting board, then shoot it until it's sliced
+// while there's food on it, the board's health is how much more damage it takes to slice it,
+// so T_Damage in g_combat.c does the counting (same idea as func_explosive in g_misc.c)
+// yellow glow = waiting to be sliced, green glow = sliced
+#define SLICE_HEALTH	40		// 4 blaster shots
+
+// returns true if any recipe uses this food
+qboolean recipe_uses (ingredient_t item, foodstate_t state)
+{
+	int		i;
+
+	for (i = 0; i < NUM_RECIPES; i++)
+	{
+		if (has_food (recipes[i].food, item, state))
+			return true;
+	}
+
+	return false;
+}
+
+
+// runs when a shot hits the food but doesn't finish slicing it
+// T_Damage always calls this for stations, because they're flagged as monsters, so it can't be NULL
+void board_pain (edict_t *self, edict_t *other, float kick, int damage)
+{
+	if (!self || !other) return;
+	if (!other->client) return;
+
+	// display progress as percentage
+	gi.centerprintf (other, "Slicing the %s... %i%%", ingredient_names[self->held_item], (SLICE_HEALTH - self->health) * 100 / SLICE_HEALTH);
+}
+
+
+// runs when the board's health runs out, which means the food is sliced
+void board_die (edict_t *self, edict_t *inflictor, edict_t *attacker, int damage, vec3_t point)
+{
+	if (!self) return;
+
+	self->takedamage = DAMAGE_NO;	// shooting it again doesn't do anything
+	self->held_state = FOOD_SLICED;
+	set_station_glow (self, RF_SHELL_GREEN);
+
+	if (!attacker || !attacker->client) return;
+	gi.centerprintf (attacker, "Sliced the %s!", ingredient_names[self->held_item]);
+}
+
+
+void board_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf)
+{
+	if (!self || !other) return;
+	if (!other->client) return;
+	if (!station_bumped (self)) return;
+
+	// the board is empty: try to put food on it
+	if (!self->held_item)
+	{
+		if (!other->client->held_item)
+		{
+			gi.centerprintf (other, "%s", self->message);
+			return;
+		}
+		if (other->client->held_state != FOOD_RAW || !recipe_uses (other->client->held_item, FOOD_SLICED))
+		{
+			gi.centerprintf (other, "You can't slice %s", food_name (other->client->held_item, other->client->held_state));
+			return;
+		}
+
+		self->held_item = other->client->held_item;
+		self->held_state = FOOD_RAW;
+		set_held_item (other, ING_NONE, FOOD_RAW);
+
+		// copied from SP_func_explosive in g_misc.c
+		self->health = SLICE_HEALTH;
+		self->takedamage = DAMAGE_YES;
+		self->pain = board_pain;
+		self->die = board_die;
+		self->enemy = other;
+
+		set_station_glow (self, RF_SHELL_RED|RF_SHELL_GREEN);	// red + green = yellow
+		gi.centerprintf (other, "Shoot the %s to slice it", ingredient_names[self->held_item]);
+		return;
+	}
+
+	// the food isn't sliced yet
+	if (self->held_state == FOOD_RAW)
+	{
+		gi.centerprintf (other, "Shoot the %s to slice it", ingredient_names[self->held_item]);
+		return;
+	}
+
+	// the food is sliced
+	take_food_out (self, other);
 }
 
 
