@@ -898,7 +898,10 @@ typedef enum
 	ING_POTATO,
 	ING_EGG,
 	ING_RICE,
-	NUM_INGREDIENTS		// has to stay last
+	NUM_INGREDIENTS,	// has to stay right after the last ingredient
+
+	// finished dishes
+	DISH_BURGER = NUM_INGREDIENTS
 } ingredient_t;
 
 // what's been done to an ingredient
@@ -913,8 +916,22 @@ typedef enum
 	FOOD_BURNT
 } foodstate_t;
 
+// one piece of food on a plate or in a recipe
+typedef struct
+{
+	ingredient_t	item;
+	foodstate_t		state;
+} food_t;
+
+#define	MAX_PLATE_FOOD	4		// most pieces of food that a recipe can have
+
 // player_state->stats[] index, continues the STAT_ list in q_shared.h
 #define	STAT_HELD		18		// configstring with the name of the held item, 0 = empty hands
+#define	STAT_ORDER		19		// configstring with the customer's order, see below
+
+// configstring with the text of the customer's order
+// CS_GENERAL is free for mods to use, and the first MAX_CLIENTS of it are the players' held items
+#define	CS_ORDER		(CS_GENERAL+MAX_CLIENTS)
 // OVERQUAKED END
 
 // this structure is cleared on each PutClientInServer(),
@@ -1161,6 +1178,7 @@ struct edict_s
 	// food that's inside a station (the player's own food is in gclient_t)
 	ingredient_t	held_item;		// ING_NONE = empty station
 	foodstate_t		held_state;
+	food_t			plate[MAX_PLATE_FOOD];	// food on the plate so far, ING_NONE = empty slot
 	// OVERQUAKED END
 };
 

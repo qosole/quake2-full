@@ -19,6 +19,12 @@ void station_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *
 void pantry_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf);
 void trash_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf);
 void oven_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf);
+void plate_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf);
+void counter_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf);
+void counter_think (edict_t *self);
+
+// copied from use_target_spawner in g_target.c
+void ED_CallSpawn (edict_t *ent);
 
 // layout that i'm trying to make:
 /*
@@ -41,12 +47,12 @@ static station_t stations[] =
 	{"station_pot",		"Pot",				"models/monsters/tank/tris.md2",		{-32, -32, -16}, {32, 32, 72},	-173,	-154,	station_touch},
 
 	// right counter, front to back
-	{"station_plate",	"Plate",			"models/monsters/soldier/tris.md2",		{-16, -16, -24}, {16, 16, 32},	86,		154,	station_touch},
+	{"station_plate",	"Plate",			"models/monsters/soldier/tris.md2",		{-16, -16, -24}, {16, 16, 32},	86,		154,	plate_touch},
 	{"station_sink",	"Sink",				"models/monsters/flipper/tris.md2",		{-16, -16, 0}, {16, 16, 32},	0,		154,	station_touch},
 	{"station_pan",		"Frying Pan",		"models/monsters/gunner/tris.md2",		{-16, -16, -24}, {16, 16, 32},	-86,	154,	station_touch},
 
 	// ends of the aisle, directly in front of and behind the player, close to the walls at the q2dm1 spawn point
-	{"station_counter",	"Serving Counter",	"models/monsters/infantry/tris.md2",	{-16, -16, -24}, {16, 16, 32},	256,	0,		station_touch},
+	{"station_counter",	"Serving Counter",	"models/monsters/infantry/tris.md2",	{-16, -16, -24}, {16, 16, 32},	256,	0,		counter_touch},
 	{"station_trash",	"Trash",			"models/monsters/mutant/tris.md2",		{-32, -32, -24}, {32, 32, 48},	-240,	0,		trash_touch},
 };
 
@@ -66,7 +72,10 @@ static char *ingredient_names[] =
 	"Fish",
 	"Potato",
 	"Egg",
-	"Rice"
+	"Rice",
+
+	// finished dishes
+	"Burger"
 };
 
 // must be in the same order as foodstate_t in g_local.h
@@ -79,6 +88,21 @@ static char *state_names[] =
 	"Flipped ",
 	"Burnt "
 };
+
+// one row per recipe
+typedef struct
+{
+	ingredient_t	dish;					// what the player gets when all of the food is on the plate
+	food_t			food[MAX_PLATE_FOOD];	// empty slots at the end are ING_NONE
+} recipe_t;
+
+static recipe_t recipes[] =
+{
+	// TODO: change the cheese to FOOD_SLICED when the cutting board works
+	{DISH_BURGER,	{{ING_BREAD, FOOD_RAW}, {ING_MEAT, FOOD_COOKED}, {ING_CHEESE, FOOD_RAW}}},
+};
+
+#define NUM_RECIPES		(int)(sizeof(recipes) / sizeof(recipes[0]))
 
 
 // full name of a piece of food, like "Sliced Tomato"
@@ -141,8 +165,8 @@ void pantry_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *s
 	if (!other->client) return;
 	if (!station_bumped (self)) return;
 
-	// don't replace food that's already been prepared
-	if (other->client->held_state != FOOD_RAW)
+	// don't replace food that's already been prepared, or a finished dish
+	if (other->client->held_state != FOOD_RAW || other->client->held_item >= NUM_INGREDIENTS)
 	{
 		gi.centerprintf (other, "Your hands are full");
 		return;
@@ -186,6 +210,28 @@ void set_station_glow (edict_t *self, int color)
 	else
 		self->s.effects &= ~EF_COLOR_SHELL;
 	self->s.renderfx = color;
+}
+
+
+// moves the food that's inside a station into the player's hands
+void take_food_out (edict_t *self, edict_t *other)
+{
+	if (!self || !other) return;
+	if (!other->client) return;
+
+	if (other->client->held_item)
+	{
+		gi.centerprintf (other, "Your hands are full");
+		return;
+	}
+
+	set_held_item (other, self->held_item, self->held_state);
+	gi.centerprintf (other, "%s", food_name (self->held_item, self->held_state));
+
+	self->held_item = ING_NONE;
+	self->held_state = FOOD_RAW;
+	self->nextthink = 0;	// cancel the oven's burn timer
+	set_station_glow (self, 0);
 }
 
 
@@ -266,20 +312,328 @@ void oven_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *sur
 		return;
 	}
 
-	// the food is cooked or burnt: try to take it out
-	if (other->client->held_item)
+	// the food is cooked or burnt
+	take_food_out (self, other);
+}
+
+
+// PLATE
+// put all of the food in a recipe on the plate, then take the finished dish
+// yellow glow = some food on it, green glow = dish is ready
+
+// how many pieces of food are on a plate or in a recipe
+int count_food (food_t *food)
+{
+	int		i;
+
+	if (!food) return 0;
+
+	for (i = 0; i < MAX_PLATE_FOOD; i++)
 	{
-		gi.centerprintf (other, "Your hands are full");
+		if (!food[i].item)
+			break;
+	}
+
+	return i;
+}
+
+
+// returns true if this food is on a plate or in a recipe
+qboolean has_food (food_t *food, ingredient_t item, foodstate_t state)
+{
+	int		i;
+
+	if (!food) return false;
+
+	for (i = 0; i < count_food (food); i++)
+	{
+		if (food[i].item == item && food[i].state == state)
+			return true;
+	}
+
+	return false;
+}
+
+
+// returns a recipe that uses everything on the plate, or NULL if there isn't one
+recipe_t *find_recipe (edict_t *self)
+{
+	int		i, j;
+	int		count;
+
+	if (!self) return NULL;
+
+	count = count_food (self->plate);
+	for (i = 0; i < NUM_RECIPES; i++)
+	{
+		for (j = 0; j < count; j++)
+		{
+			if (!has_food (recipes[i].food, self->plate[j].item, self->plate[j].state))
+				break;
+		}
+
+		if (j == count)		// got to the end, so everything matched
+			return &recipes[i];
+	}
+
+	return NULL;
+}
+
+
+// shows the player a list of what's on the plate
+// list building copied from Cmd_Players_f in g_cmds.c
+void print_plate (edict_t *self, edict_t *other)
+{
+	int		i;
+	char	small[64];
+	char	large[1280];
+
+	if (!self || !other) return;
+
+	large[0] = 0;
+	for (i = 0; i < count_food (self->plate); i++)
+	{
+		Com_sprintf (small, sizeof(small), "%s\n", food_name (self->plate[i].item, self->plate[i].state));
+		strcat (large, small);
+	}
+
+	gi.centerprintf (other, "On the plate:\n%s", large);
+}
+
+
+void plate_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf)
+{
+	recipe_t	*recipe;
+	int			count;
+
+	if (!self || !other) return;
+	if (!other->client) return;
+	if (!station_bumped (self)) return;
+
+	// there's a finished dish
+	if (self->held_item)
+	{
+		take_food_out (self, other);
 		return;
 	}
 
-	set_held_item (other, self->held_item, self->held_state);
-	gi.centerprintf (other, "%s", food_name (self->held_item, self->held_state));
+	count = count_food (self->plate);
 
-	self->held_item = ING_NONE;
-	self->held_state = FOOD_RAW;
-	self->nextthink = 0;	// cancel the burn timer
-	set_station_glow (self, 0);
+	// empty hands: take back the last thing that was put on the plate
+	if (!other->client->held_item)
+	{
+		if (!count)
+		{
+			gi.centerprintf (other, "%s", self->message);
+			return;
+		}
+
+		self->held_item = self->plate[count-1].item;
+		self->held_state = self->plate[count-1].state;
+		self->plate[count-1].item = ING_NONE;
+		take_food_out (self, other);
+
+		if (count > 1)	// there's still food left on the plate
+			set_station_glow (self, RF_SHELL_RED|RF_SHELL_GREEN);
+		return;
+	}
+
+	if (has_food (self->plate, other->client->held_item, other->client->held_state))
+	{
+		gi.centerprintf (other, "There's already %s on the plate", food_name (other->client->held_item, other->client->held_state));
+		return;
+	}
+
+	// put the food on the plate, and take it off again if there's no recipe for it
+	// count is always less than MAX_PLATE_FOOD here, because a full plate turns into a dish
+	self->plate[count].item = other->client->held_item;
+	self->plate[count].state = other->client->held_state;
+
+	recipe = find_recipe (self);
+	if (!recipe)
+	{
+		self->plate[count].item = ING_NONE;
+		gi.centerprintf (other, "You can't add %s", food_name (other->client->held_item, other->client->held_state));
+		return;
+	}
+	set_held_item (other, ING_NONE, FOOD_RAW);
+
+	// that was the last thing in the recipe, so turn it all into a dish
+	if (count_food (self->plate) == count_food (recipe->food))
+	{
+		memset (self->plate, 0, sizeof(self->plate));
+		self->held_item = recipe->dish;
+		self->held_state = FOOD_RAW;	// dishes don't have a state, so this keeps the name plain
+		set_station_glow (self, RF_SHELL_GREEN);
+		gi.centerprintf (other, "The %s is ready!", ingredient_names[recipe->dish]);
+		return;
+	}
+
+	set_station_glow (self, RF_SHELL_RED|RF_SHELL_GREEN);	// red + green = yellow
+	print_plate (self, other);
+}
+
+
+// CUSTOMERS
+// one customer at a time stands beside the Serving Counter, waiting for one dish
+// the next customer comes once the order is served, or once the customer gives up waiting
+// the Serving Counter's think function runs once a second to bring them in and count down their patience
+// customers are misc_insane monsters that use these fields:
+//   held_item = the dish they ordered
+//   count = seconds of patience left
+#define CUSTOMER_PATIENCE	60		// seconds a customer waits for their order
+#define CUSTOMER_SPOT		72		// how far to the player's right of the Serving Counter the customer stands
+
+
+// returns the customer, or NULL if there isn't one right now
+edict_t *find_customer (void)
+{
+	return G_Find (NULL, FOFS(classname), "customer");
+}
+
+
+// shows the customer's order and how much patience they have left on the HUD
+// G_SetStats in p_hud.c points STAT_ORDER at this configstring
+void update_order (void)
+{
+	edict_t	*customer;
+
+	customer = find_customer ();
+	if (customer)
+		gi.configstring (CS_ORDER, va ("%-13s%3i", ingredient_names[customer->held_item], customer->count));
+	else
+		gi.configstring (CS_ORDER, "");
+}
+
+
+// removes the customer
+// effect copied from ClientDisconnect in p_client.c
+void customer_leave (edict_t *customer)
+{
+	if (!customer) return;
+
+	gi.WriteByte (svc_muzzleflash);
+	gi.WriteShort (customer-g_edicts);
+	gi.WriteByte (MZ_LOGOUT);
+	gi.multicast (customer->s.origin, MULTICAST_PVS);
+
+	G_FreeEdict (customer);
+}
+
+
+// brings in a customer with a random order
+// copied from use_target_spawner in g_target.c
+// does nothing if something is in the way
+void spawn_customer (edict_t *self)
+{
+	edict_t	*customer;
+	vec3_t	forward, right;
+	vec3_t	offset;
+	trace_t	tr;
+
+	if (!self) return;
+
+	customer = G_Spawn ();
+	if (!customer) return;
+
+	customer->classname = "misc_insane";
+	customer->spawnflags = 16 | 32;		// Stand Ground + Always Stand (see m_insane.c), so it doesn't walk off or lie down
+
+	// beside the Serving Counter, facing the same way as it
+	// the counter faces the player, so its left is the player's right
+	AngleVectors (self->s.angles, forward, right, NULL);
+	VectorSet (offset, 0, -CUSTOMER_SPOT, 0);
+	G_ProjectSource (self->s.origin, offset, forward, right, customer->s.origin);
+	VectorCopy (self->s.angles, customer->s.angles);
+
+	ED_CallSpawn (customer);
+	if (!customer->inuse) return;
+
+	// don't spawn inside the player (use_target_spawner calls KillBox here, which would kill them)
+	// startsolid check copied from spawn_station
+	tr = gi.trace (customer->s.origin, customer->mins, customer->maxs, customer->s.origin, customer, MASK_MONSTERSOLID);
+	if (tr.startsolid)
+	{
+		G_FreeEdict (customer);
+		return;
+	}
+
+	customer->classname = "customer";		// so find_customer can tell it apart from other monsters
+	customer->takedamage = DAMAGE_NO;		// stray shots from the kitchen can't hurt it
+	customer->held_item = recipes[rand() % NUM_RECIPES].dish;
+	customer->count = CUSTOMER_PATIENCE;
+	customer->s.event = EV_PLAYER_TELEPORT;	// teleport effect, copied from respawn in p_client.c
+}
+
+
+// think function for the Serving Counter, runs once a second
+void counter_think (edict_t *self)
+{
+	edict_t	*customer;
+
+	if (!self) return;
+
+	self->nextthink = level.time + 1;
+
+	customer = find_customer ();
+
+	// nobody's waiting, so bring in the next customer
+	// if something is in the way, this tries again next second
+	if (!customer)
+	{
+		spawn_customer (self);
+		update_order ();
+		return;
+	}
+
+	// the customer loses a second of patience
+	customer->count--;
+	if (customer->count <= 0)
+	{
+		customer_leave (customer);
+
+		if (self->activator)
+			gi.centerprintf (self->activator, "The customer gave up waiting!");
+	}
+
+	update_order ();
+}
+
+
+// gives the dish the player is holding to the customer, if it's what they ordered
+void counter_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf)
+{
+	edict_t			*customer;
+	ingredient_t	dish;
+
+	if (!self || !other) return;
+	if (!other->client) return;
+	if (!station_bumped (self)) return;
+
+	dish = other->client->held_item;
+	if (!dish)
+	{
+		gi.centerprintf (other, "%s", self->message);
+		return;
+	}
+	if (dish < NUM_INGREDIENTS)
+	{
+		gi.centerprintf (other, "You can't serve %s", food_name (dish, other->client->held_state));
+		return;
+	}
+
+	customer = find_customer ();
+	if (!customer || customer->held_item != dish)
+	{
+		gi.centerprintf (other, "Nobody ordered this %s", ingredient_names[dish]);
+		return;
+	}
+
+	gi.centerprintf (other, "Served the %s!", ingredient_names[dish]);
+	set_held_item (other, ING_NONE, FOOD_RAW);
+
+	customer_leave (customer);
+	update_order ();
 }
 
 
@@ -365,14 +719,25 @@ void Cmd_StartGame_f (edict_t *ent)
 {
 	int		i;
 	int		built;
+	edict_t	*station;
 
 	if (!ent || !ent->client) return;
 
 	built = 0;
 	for (i = 0; i < NUM_STATIONS; i++)
 	{
-		if (spawn_station (ent, &stations[i]))
-			built++;
+		station = spawn_station (ent, &stations[i]);
+		if (!station)
+			continue;
+		built++;
+
+		// the Serving Counter also brings in the customers
+		if (!strcmp (station->classname, "station_counter"))
+		{
+			station->activator = ent;		// who to tell when the customer gives up
+			station->think = counter_think;
+			station->nextthink = level.time + 1;
+		}
 	}
 
 	gi.cprintf (ent, PRINT_HIGH, "kitchen built: %i of %i stations\n", built, NUM_STATIONS);

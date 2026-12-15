@@ -712,6 +712,12 @@ char *single_statusbar =
   "xv 64 "
   "stat_string 18 "
 "endif "
+
+// customer's order
+// 19 = STAT_ORDER
+"xl 8 "
+"yt 8 "
+"stat_string 19 "
 // OVERQUAKED END
 ;
 

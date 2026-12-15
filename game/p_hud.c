@@ -529,6 +529,12 @@ void G_SetStats (edict_t *ent)
 		ent->client->ps.stats[STAT_HELD] = CS_GENERAL + (ent - g_edicts) - 1;
 	else
 		ent->client->ps.stats[STAT_HELD] = 0;
+
+	//
+	// customer's order
+	// it's an empty string when there's no customer, so nothing gets drawn
+	//
+	ent->client->ps.stats[STAT_ORDER] = CS_ORDER;
 	// OVERQUAKED END
 
 	//
