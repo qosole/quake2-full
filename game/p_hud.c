@@ -330,7 +330,7 @@ void HelpComputer (edict_t *ent)
 		"xv 52 yv 116 string2 \"Pot\" xv 112 string \"stand near to stir\" "
 		"xv 52 yv 124 string2 \"Pan\" xv 112 string \"catch the food\" "
 		"xv 52 yv 136 string2 \"Plate\" xv 112 string \"plate the order\" "
-		"xv 52 yv 144 string2 \"Sink\" xv 112 string \"bump 5x to wash\" "
+		"xv 52 yv 144 string2 \"Sink\" xv 112 string \"bump to wash\" "
 		"xv 52 yv 152 string2 \"Counter\" xv 112 string \"serve the order\" "
 		"xv 52 yv 160 string2 \"Trash\" xv 112 string \"empty your hands\" ",
 		// OVERQUAKED END

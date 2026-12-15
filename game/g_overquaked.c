@@ -23,6 +23,8 @@ void plate_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *su
 void board_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf);
 void pot_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf);
 void pan_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf);
+void sink_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf);
+void add_dirty_plate (void);
 void counter_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf);
 void counter_think (edict_t *self);
 
@@ -51,7 +53,7 @@ static station_t stations[] =
 
 	// right counter, front to back
 	{"station_plate",	"Plate",			"models/monsters/soldier/tris.md2",		{-16, -16, -24}, {16, 16, 32},	86,		154,	plate_touch},
-	{"station_sink",	"Sink",				"models/monsters/flipper/tris.md2",		{-16, -16, 0}, {16, 16, 32},	0,		154,	station_touch},
+	{"station_sink",	"Sink",				"models/monsters/flipper/tris.md2",		{-16, -16, 0}, {16, 16, 32},	0,		154,	sink_touch},
 	{"station_pan",		"Frying Pan",		"models/monsters/gunner/tris.md2",		{-16, -16, -24}, {16, 16, 32},	-86,	154,	pan_touch},
 
 	// ends of the aisle, directly in front of and behind the player, close to the walls at the q2dm1 spawn point
@@ -205,6 +207,11 @@ void trash_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *su
 	}
 
 	gi.centerprintf (other, "Threw away %s", food_name (other->client->held_item, other->client->held_state));
+
+	// a dish's plate goes to the sink (see the WASH MINIGAME)
+	if (other->client->held_item >= NUM_INGREDIENTS)
+		add_dirty_plate ();
+
 	set_held_item (other, ING_NONE, FOOD_RAW);
 }
 
@@ -330,6 +337,7 @@ void oven_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *sur
 // PLATE
 // put all of the food in a recipe on the plate, then take the finished dish
 // yellow glow = some food on it, green glow = dish is ready
+// the plate station uses count = clean plates left, including the one the food is on (see the WASH MINIGAME)
 
 // how many pieces of food are on a plate or in a recipe
 int count_food (food_t *food)
@@ -420,10 +428,12 @@ void plate_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *su
 	if (!other->client) return;
 	if (!station_bumped (self)) return;
 
-	// there's a finished dish
+	// there's a finished dish: it leaves on one of the clean plates
 	if (self->held_item)
 	{
 		take_food_out (self, other);
+		if (!self->held_item)	// the player took it
+			self->count--;
 		return;
 	}
 
@@ -434,7 +444,7 @@ void plate_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *su
 	{
 		if (!count)
 		{
-			gi.centerprintf (other, "%s", self->message);
+			gi.centerprintf (other, "%s (%i clean)", self->message, self->count);
 			return;
 		}
 
@@ -451,6 +461,13 @@ void plate_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *su
 	if (has_food (self->plate, other->client->held_item, other->client->held_state))
 	{
 		gi.centerprintf (other, "There's already %s on the plate", food_name (other->client->held_item, other->client->held_state));
+		return;
+	}
+
+	// nothing to put the food on (see the WASH MINIGAME)
+	if (!self->count)
+	{
+		gi.centerprintf (other, "There are no clean plates");
 		return;
 	}
 
@@ -794,11 +811,69 @@ void pan_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf
 }
 
 
+// WASH MINIGAME
+// serving or discarding a dish sends its plate to the sink, and the player bumps the sink to wash all of its dirty plates at once
+// there are only NUM_PLATES plates, so the plate station runs out if the dirty ones don't get washed
+// the sink uses count = dirty plates, and health = bumps left to wash them, counted down like trigger_counter_use in g_trigger.c
+// yellow glow = dirty plates in the sink
+#define NUM_PLATES	3		// how many plates the kitchen has
+#define WASH_BUMPS	4		// bumps to wash the plates
+
+// sends a plate to the sink
+void add_dirty_plate (void)
+{
+	edict_t	*sink;
+
+	sink = G_Find (NULL, FOFS(classname), "station_sink");
+	if (!sink) return;
+
+	sink->count++;
+	sink->health = WASH_BUMPS;	// the new plate is all dirty, so the wash starts over
+	set_station_glow (sink, RF_SHELL_RED|RF_SHELL_GREEN);	// red + green = yellow
+}
+
+
+// copied from trigger_counter_use in g_trigger.c
+void sink_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf)
+{
+	edict_t	*plate;
+
+	if (!self || !other) return;
+	if (!other->client) return;
+	if (!station_bumped (self)) return;
+
+	// no dirty plates
+	if (self->count == 0)
+	{
+		gi.centerprintf (other, "%s", self->message);
+		return;
+	}
+
+	self->health--;
+
+	if (self->health)
+	{
+		// display progress as percentage
+		gi.centerprintf (other, "Washing the plates... %i%%", (WASH_BUMPS - self->health) * 100 / WASH_BUMPS);
+		return;
+	}
+
+	// pur the clean plates back
+	plate = G_Find (NULL, FOFS(classname), "station_plate");
+	if (plate)
+		plate->count += self->count;
+
+	self->count = 0;
+	set_station_glow (self, 0);
+	gi.centerprintf (other, "Washed the plates!");
+}
+
+
 // CUSTOMERS
 // one customer at a time stands beside the Serving Counter, waiting for one dish
 // the next customer comes CUSTOMER_DELAY seconds after the order is served, or after the customer gives up waiting
 // the Serving Counter's think function runs once a second to bring them in and count down their patience
-// customers are misc_insane monsters that use these fields:
+// customers use these fields:
 //   held_item = the dish they ordered
 //   count = seconds of patience left
 #define CUSTOMER_PATIENCE	60		// seconds a customer waits for their order
@@ -842,23 +917,26 @@ void customer_leave (edict_t *customer)
 }
 
 
-// brings in a customer with a random order
+// brings in a customer
 // copied from use_target_spawner in g_target.c
 // does nothing if something is in the way
-void spawn_customer (edict_t *self)
+void spawn_customer (edict_t *self, int orderNo, int typeNo)
 {
 	edict_t	*customer;
 	vec3_t	forward, right;
 	vec3_t	offset;
 	trace_t	tr;
 
+	// types of customers
+	static char* types[] = {"misc_insane", "monster_brain", "monster_chick"};
+
 	if (!self) return;
 
 	customer = G_Spawn ();
 	if (!customer) return;
 
-	customer->classname = "misc_insane";
-	customer->spawnflags = 16 | 32;		// Stand Ground + Always Stand (see m_insane.c), so it doesn't walk off or lie down
+	customer->classname = types[typeNo];	// insane > brain > iron maiden > repeat
+	customer->spawnflags = 16 | 32;			// Stand Ground + Always Stand (see m_insane.c), so it doesn't walk off or lie down
 
 	// beside the Serving Counter, facing the same way as it
 	// the counter faces the player, so its left is the player's right
@@ -869,6 +947,9 @@ void spawn_customer (edict_t *self)
 
 	ED_CallSpawn (customer);
 	if (!customer->inuse) return;
+	// make the customer friendly
+	customer->monsterinfo.aiflags |= AI_GOOD_GUY | AI_STAND_GROUND;
+	customer->monsterinfo.dodge = NULL;
 
 	// don't spawn inside the player (use_target_spawner calls KillBox here, which would kill them)
 	// startsolid check copied from spawn_station
@@ -881,7 +962,7 @@ void spawn_customer (edict_t *self)
 
 	customer->classname = "customer";		// so find_customer can tell it apart from other monsters
 	customer->takedamage = DAMAGE_NO;		// stray shots from the kitchen can't hurt it
-	customer->held_item = recipes[rand() % NUM_RECIPES].dish;
+	customer->held_item = recipes[orderNo].dish;
 	customer->count = CUSTOMER_PATIENCE;
 	customer->s.event = EV_PLAYER_TELEPORT;	// teleport effect, copied from respawn in p_client.c
 
@@ -889,6 +970,8 @@ void spawn_customer (edict_t *self)
 }
 
 
+int orderNo = 0;
+int typeNo = 0;
 // think function for the Serving Counter, runs once a second
 void counter_think (edict_t *self)
 {
@@ -906,8 +989,22 @@ void counter_think (edict_t *self)
 	if (!customer)
 	{
 		self->count--;
-		if (self->count <= 0)
-			spawn_customer (self);
+		if (self->count <= 0) 
+		{
+			spawn_customer(self, orderNo, typeNo);
+			orderNo++;
+			typeNo++;
+
+			// reset the order
+			if (orderNo >= NUM_RECIPES) 
+			{
+				orderNo = 0;
+			}
+			if (typeNo >= 3)
+			{
+				typeNo = 0;
+			}
+		}
 		update_order ();
 		return;
 	}
@@ -957,6 +1054,7 @@ void counter_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *
 
 	gi.centerprintf (other, "Served the %s!", ingredient_names[dish]);
 	set_held_item (other, ING_NONE, FOOD_RAW);
+	add_dirty_plate ();
 
 	customer_leave (customer);
 	update_order ();
@@ -964,7 +1062,6 @@ void counter_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *
 }
 
 
-// generalized from spawn_guy_test in g_cmds.c
 // returns NULL if there's no room for the station where it should go
 edict_t *spawn_station (edict_t *ent, station_t *def)
 {
@@ -1057,6 +1154,9 @@ void Cmd_StartGame_f (edict_t *ent)
 		if (!station)
 			continue;
 		built++;
+
+		if (!strcmp (station->classname, "station_plate"))
+			station->count = NUM_PLATES;
 
 		// the Serving Counter also brings in the customers
 		if (!strcmp (station->classname, "station_counter"))
