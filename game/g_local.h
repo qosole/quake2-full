@@ -902,7 +902,9 @@ typedef enum
 
 	// finished dishes
 	DISH_BURGER = NUM_INGREDIENTS,
-	DISH_SALAD
+	DISH_SALAD,
+	DISH_OMELETTE,
+	DISH_RICE_BOWL
 } ingredient_t;
 
 // what's been done to an ingredient

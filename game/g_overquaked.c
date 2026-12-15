@@ -21,6 +21,7 @@ void trash_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *su
 void oven_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf);
 void plate_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf);
 void board_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf);
+void pot_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf);
 void counter_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf);
 void counter_think (edict_t *self);
 
@@ -45,7 +46,7 @@ static station_t stations[] =
 	{"station_pantry",	"Pantry",			"models/monsters/medic/tris.md2",		{-24, -24, -24}, {24, 24, 32},	173,	-154,	pantry_touch},
 	{"station_board",	"Cutting Board",	"models/monsters/berserk/tris.md2",		{-16, -16, -24}, {16, 16, 32},	58,		-154,	board_touch},
 	{"station_oven",	"Oven",				"models/monsters/gladiatr/tris.md2",	{-32, -32, -24}, {32, 32, 64},	-58,	-154,	oven_touch},
-	{"station_pot",		"Pot",				"models/monsters/tank/tris.md2",		{-32, -32, -16}, {32, 32, 72},	-173,	-154,	station_touch},
+	{"station_pot",		"Pot",				"models/monsters/tank/tris.md2",		{-32, -32, -16}, {32, 32, 72},	-173,	-154,	pot_touch},
 
 	// right counter, front to back
 	{"station_plate",	"Plate",			"models/monsters/soldier/tris.md2",		{-16, -16, -24}, {16, 16, 32},	86,		154,	plate_touch},
@@ -77,7 +78,9 @@ static char *ingredient_names[] =
 
 	// finished dishes
 	"Burger",
-	"Salad"
+	"Salad",
+	"Omelette",
+	"Rice Bowl"
 };
 
 // must be in the same order as foodstate_t in g_local.h
@@ -86,7 +89,7 @@ static char *state_names[] =
 	"",
 	"Sliced ",
 	"Cooked ",
-	"Stirred ",
+	"Steamed ",
 	"Flipped ",
 	"Burnt "
 };
@@ -102,6 +105,8 @@ static recipe_t recipes[] =
 {
 	{DISH_BURGER,	{{ING_BREAD, FOOD_RAW}, {ING_MEAT, FOOD_COOKED}, {ING_CHEESE, FOOD_SLICED}}},
 	{DISH_SALAD,	{{ING_LETTUCE, FOOD_SLICED}, {ING_TOMATO, FOOD_SLICED}, {ING_ONION, FOOD_SLICED}}},
+	{DISH_OMELETTE,	{{ING_EGG, FOOD_STIRRED}, {ING_CHEESE, FOOD_SLICED}}},
+	{DISH_RICE_BOWL,	{{ING_RICE, FOOD_STIRRED}, {ING_MEAT, FOOD_STIRRED}}},
 };
 
 #define NUM_RECIPES		(int)(sizeof(recipes) / sizeof(recipes[0]))
@@ -232,7 +237,7 @@ void take_food_out (edict_t *self, edict_t *other)
 
 	self->held_item = ING_NONE;
 	self->held_state = FOOD_RAW;
-	self->nextthink = 0;	// cancel the oven's burn timer
+	self->nextthink = 0;	// cancel the oven's burn timer or the pot's stirring
 	set_station_glow (self, 0);
 }
 
@@ -556,18 +561,91 @@ void board_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *su
 		self->enemy = other;
 
 		set_station_glow (self, RF_SHELL_RED|RF_SHELL_GREEN);	// red + green = yellow
-		gi.centerprintf (other, "Shoot the %s to slice it", ingredient_names[self->held_item]);
 		return;
 	}
 
 	// the food isn't sliced yet
 	if (self->held_state == FOOD_RAW)
+		return;
+
+	// the food is sliced
+	take_food_out (self, other);
+}
+
+
+// STIR MINIGAME
+// put food in the pot, then stay next to it until it's stirred
+// the pot's think function runs once a second and stirs a little more each time the player is close enough
+// yellow glow = waiting to be stirred, green glow = stirred
+// the pot uses count = seconds of stirring left
+#define STIR_TIME	5		// seconds the player has to stay next to the pot
+
+// think function for the pot; runs once a second while there's food in it
+void pot_think (edict_t *self)
+{
+	if (!self) return;
+	if (!self->activator) return;
+
+	self->nextthink = level.time + 1;
+
+	// the player has to be within melee distance (see range in g_ai.c), which means right next to the pot
+	if (range (self, self->activator) != RANGE_MELEE)
+		return;
+
+	self->count--;
+	if (self->count > 0)
 	{
-		gi.centerprintf (other, "Shoot the %s to slice it", ingredient_names[self->held_item]);
+		// display progress as percentage
+		gi.centerprintf (self->activator, "Stirring the %s... %i%%", ingredient_names[self->held_item], (STIR_TIME - self->count) * 100 / STIR_TIME);
 		return;
 	}
 
-	// the food is sliced
+	// done stirring
+	self->nextthink = 0;
+	self->held_state = FOOD_STIRRED;
+	set_station_glow (self, RF_SHELL_GREEN);
+	gi.centerprintf (self->activator, "Stirred the %s!", ingredient_names[self->held_item]);
+}
+
+
+void pot_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf)
+{
+	if (!self || !other) return;
+	if (!other->client) return;
+	if (!station_bumped (self)) return;
+
+	// the pot is empty: try to put food in
+	if (!self->held_item)
+	{
+		if (!other->client->held_item)
+		{
+			gi.centerprintf (other, "%s", self->message);
+			return;
+		}
+		if (other->client->held_state != FOOD_RAW || !recipe_uses (other->client->held_item, FOOD_STIRRED))
+		{
+			gi.centerprintf (other, "You can't stir %s", food_name (other->client->held_item, other->client->held_state));
+			return;
+		}
+
+		self->held_item = other->client->held_item;
+		self->held_state = FOOD_RAW;
+		set_held_item (other, ING_NONE, FOOD_RAW);
+
+		self->count = STIR_TIME;
+		self->think = pot_think;
+		self->nextthink = level.time + 1;
+
+		self->activator = other;	// who has to stay next to it
+		set_station_glow (self, RF_SHELL_RED|RF_SHELL_GREEN);	// red + green = yellow
+		return;
+	}
+
+	// the food isn't stirred yet
+	if (self->held_state == FOOD_RAW)
+		return;
+
+	// the food is stirred
 	take_food_out (self, other);
 }
 
