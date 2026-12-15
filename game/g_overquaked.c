@@ -22,6 +22,7 @@ void oven_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *sur
 void plate_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf);
 void board_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf);
 void pot_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf);
+void pan_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf);
 void counter_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf);
 void counter_think (edict_t *self);
 
@@ -51,7 +52,7 @@ static station_t stations[] =
 	// right counter, front to back
 	{"station_plate",	"Plate",			"models/monsters/soldier/tris.md2",		{-16, -16, -24}, {16, 16, 32},	86,		154,	plate_touch},
 	{"station_sink",	"Sink",				"models/monsters/flipper/tris.md2",		{-16, -16, 0}, {16, 16, 32},	0,		154,	station_touch},
-	{"station_pan",		"Frying Pan",		"models/monsters/gunner/tris.md2",		{-16, -16, -24}, {16, 16, 32},	-86,	154,	station_touch},
+	{"station_pan",		"Frying Pan",		"models/monsters/gunner/tris.md2",		{-16, -16, -24}, {16, 16, 32},	-86,	154,	pan_touch},
 
 	// ends of the aisle, directly in front of and behind the player, close to the walls at the q2dm1 spawn point
 	{"station_counter",	"Serving Counter",	"models/monsters/infantry/tris.md2",	{-16, -16, -24}, {16, 16, 32},	256,	0,		counter_touch},
@@ -80,7 +81,8 @@ static char *ingredient_names[] =
 	"Burger",
 	"Salad",
 	"Omelette",
-	"Rice Bowl"
+	"Rice Bowl",
+	"Fish & Chips"
 };
 
 // must be in the same order as foodstate_t in g_local.h
@@ -90,7 +92,7 @@ static char *state_names[] =
 	"Sliced ",
 	"Cooked ",
 	"Steamed ",
-	"Flipped ",
+	"Fried ",
 	"Burnt "
 };
 
@@ -107,6 +109,7 @@ static recipe_t recipes[] =
 	{DISH_SALAD,	{{ING_LETTUCE, FOOD_SLICED}, {ING_TOMATO, FOOD_SLICED}, {ING_ONION, FOOD_SLICED}}},
 	{DISH_OMELETTE,	{{ING_EGG, FOOD_STIRRED}, {ING_CHEESE, FOOD_SLICED}}},
 	{DISH_RICE_BOWL,	{{ING_RICE, FOOD_STIRRED}, {ING_MEAT, FOOD_STIRRED}}},
+	{DISH_FISH_CHIPS,	{{ING_FISH, FOOD_FLIPPED}, {ING_POTATO, FOOD_FLIPPED}}},
 };
 
 #define NUM_RECIPES		(int)(sizeof(recipes) / sizeof(recipes[0]))
@@ -647,6 +650,147 @@ void pot_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf
 
 	// the food is stirred
 	take_food_out (self, other);
+}
+
+
+// FLIP MINIGAME
+// put food in the frying pan; once it's fried, the pan flips it into the air
+// and the player has to catch it on its way down before it hits the floor
+// yellow glow = frying
+// the food in the air is its own entity, copied from Drop_Item in g_items.c, that uses these fields:
+//   held_item = the food
+//   activator = who to tell if it falls on the floor
+#define FRY_TIME	2		// seconds until the pan flips the food
+
+// the food hit the floor before the player caught it
+// also its think function, in case it never lands
+void flipped_food_lost (edict_t *self)
+{
+	if (!self) return;
+
+	if (self->activator)
+		gi.centerprintf (self->activator, "The %s fell on the floor!", food_name (self->held_item, FOOD_FLIPPED));
+
+	G_FreeEdict (self);
+}
+
+
+// runs when the player touches the food, and when the food hits the floor or a wall (see SV_Impact in g_phys.c)
+void flipped_food_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf)
+{
+	if (!self || !other) return;
+
+	if (other->client)
+	{
+		// prevents insta-catching it
+		if (self->velocity[2] > 0)
+			return;
+
+		if (other->client->held_item)
+		{
+			if (station_bumped (self))		// only say it once
+				gi.centerprintf (other, "Your hands are full");
+			return;
+		}
+
+		set_held_item (other, self->held_item, FOOD_FLIPPED);
+		gi.centerprintf (other, "Caught the %s!", food_name (self->held_item, FOOD_FLIPPED));
+		G_FreeEdict (self);
+		return;
+	}
+
+	// plane is NULL when a monster walks into it (see G_TouchTriggers in g_utils.c)
+	if (!plane) return;
+
+	// same test as SV_Physics_Toss in g_phys.c
+	if (plane->normal[2] <= 0.7)
+		return;
+
+	flipped_food_lost (self);
+}
+
+
+// think function for the pan: the food is fried, so flip it into the air
+// copied from Drop_Item in g_items.c
+void pan_flip (edict_t *self)
+{
+	edict_t	*food;
+	vec3_t	angles;
+	vec3_t	forward;
+
+	if (!self) return;
+
+	food = G_Spawn ();
+	if (!food) return;
+
+	food->classname = "flipped_food";
+	food->held_item = self->held_item;
+	food->activator = self->activator;
+	food->s.renderfx = RF_GLOW;
+	VectorSet (food->mins, -15, -15, -15);
+	VectorSet (food->maxs, 15, 15, 15);
+	gi.setmodel (food, "models/objects/gibs/sm_meat/tris.md2");	// a chunk of meat, from ThrowGib in g_misc.c
+	food->solid = SOLID_TRIGGER;
+	food->movetype = MOVETYPE_TOSS;
+	food->touch = flipped_food_touch;
+	VectorCopy (self->s.origin, food->s.origin);
+
+	// 45 degrees to the pan's right (the player's left when facing the pan), toward the middle of the kitchen
+	// turning right lowers the yaw
+	VectorCopy (self->s.angles, angles);
+	angles[YAW] -= 45;
+	AngleVectors (angles, forward, NULL, NULL);
+	VectorScale (forward, 100, food->velocity);
+	food->velocity[2] = 600;
+
+	// tumble through the air, copied from ThrowGib in g_misc.c
+	food->avelocity[0] = random()*600;
+	food->avelocity[1] = random()*600;
+	food->avelocity[2] = random()*600;
+
+	food->think = flipped_food_lost;	// in case it never lands
+	food->nextthink = level.time + 5;
+
+	gi.linkentity (food);
+
+	// the pan is empty again
+	self->held_item = ING_NONE;
+	self->held_state = FOOD_RAW;
+	set_station_glow (self, 0);
+}
+
+
+void pan_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf)
+{
+	if (!self || !other) return;
+	if (!other->client) return;
+	if (!station_bumped (self)) return;
+
+	// the food is still frying
+	if (self->held_item)
+		return;
+
+	// the pan is empty: try to put food in
+	if (!other->client->held_item)
+	{
+		gi.centerprintf (other, "%s", self->message);
+		return;
+	}
+	if (other->client->held_state != FOOD_RAW || !recipe_uses (other->client->held_item, FOOD_FLIPPED))
+	{
+		gi.centerprintf (other, "You can't fry %s", food_name (other->client->held_item, other->client->held_state));
+		return;
+	}
+
+	self->held_item = other->client->held_item;
+	self->held_state = FOOD_RAW;
+	set_held_item (other, ING_NONE, FOOD_RAW);
+
+	self->nextthink = level.time + FRY_TIME;
+	self->think = pan_flip;
+
+	self->activator = other;	// who to tell if it falls on the floor
+	set_station_glow (self, RF_SHELL_RED|RF_SHELL_GREEN);	// red + green = yellow
 }
 
 
