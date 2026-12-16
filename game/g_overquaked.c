@@ -27,6 +27,7 @@ void sink_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *sur
 void add_dirty_plate (void);
 void counter_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *surf);
 void counter_think (edict_t *self);
+void drop_powerup (edict_t *customer);
 
 // copied from use_target_spawner in g_target.c
 void ED_CallSpawn (edict_t *ent);
@@ -263,6 +264,13 @@ void oven_burn (edict_t *self)
 {
 	if (!self) return;
 
+	// the Environment Suit stops the food burning, so check again in a second (see POWERUPS)
+	if (self->activator && self->activator->client && self->activator->client->enviro_framenum > level.framenum)
+	{
+		self->nextthink = level.time + 1;
+		return;
+	}
+
 	self->held_state = FOOD_BURNT;
 	set_station_glow (self, RF_SHELL_RED);
 
@@ -315,6 +323,10 @@ void oven_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *sur
 		// timer copied from fire_grenade2 in g_weapon.c
 		self->nextthink = level.time + OVEN_COOK_TIME;
 		self->think = oven_done;
+
+		// the Rebreather cooks twice as fast (see POWERUPS)
+		if (other->client->breather_framenum > level.framenum)
+			self->nextthink = level.time + OVEN_COOK_TIME / 2.0;
 
 		self->activator = other;	// who to tell when it's done
 		set_station_glow (self, RF_SHELL_RED|RF_SHELL_GREEN);	// red + green = yellow
@@ -607,6 +619,10 @@ void pot_think (edict_t *self)
 	if (!self->activator) return;
 
 	self->nextthink = level.time + 1;
+
+	// the Rebreather stirs twice as fast (see POWERUPS)
+	if (self->activator->client && self->activator->client->breather_framenum > level.framenum)
+		self->nextthink = level.time + 0.5;
 
 	// the player has to be within melee distance (see range in g_ai.c), which means right next to the pot
 	if (range (self, self->activator) != RANGE_MELEE)
@@ -1009,6 +1025,10 @@ void counter_think (edict_t *self)
 		return;
 	}
 
+	// Invulnerability stops the customer's patience going down (see POWERUPS)
+	if (self->activator && self->activator->client && self->activator->client->invincible_framenum > level.framenum)
+		return;
+
 	// the customer loses a second of patience
 	customer->count--;
 	if (customer->count <= 0)
@@ -1055,10 +1075,64 @@ void counter_touch (edict_t *self, edict_t *other, cplane_t *plane, csurface_t *
 	gi.centerprintf (other, "Served the %s!", ingredient_names[dish]);
 	set_held_item (other, ING_NONE, FOOD_RAW);
 	add_dirty_plate ();
+	drop_powerup (customer);
 
 	customer_leave (customer);
 	update_order ();
 
+}
+
+
+// POWERUPS
+// each customer who gets their order drops the next powerup in the list
+// picking one up switches it on straight away (see Pickup_Powerup in g_items.c), and it lasts its usual 30 seconds
+//   Quad Damage = slicing is 4x faster (no code needed)
+//   Invulnerability = the customer's patience stops going down (counter_think)
+//   Environment Suit = food in the oven can't burn (oven_burn)
+//   Rebreather = the oven cooks and the pot stirs twice as fast (oven_touch, pot_think)
+//   Adrenaline = the customer's patience fills back up (refill_patience, called from Pickup_Adrenaline in g_items.c)
+static char *powerups[] = {"item_quad", "item_invulnerability", "item_enviro", "item_breather", "item_adrenaline"};
+#define NUM_POWERUPS	(int)(sizeof(powerups) / sizeof(powerups[0]))	// copied from NUM_RECIPES
+int powerupNo = 0;
+
+// the customer drops the next powerup, the same way a player drops an item
+void drop_powerup (edict_t *customer)
+{
+	gitem_t	*item;
+	edict_t	*dropped;
+
+	if (!customer) return;
+
+	item = FindItemByClassname (powerups[powerupNo]);
+
+	// next powerup
+	powerupNo++;
+	if (powerupNo >= NUM_POWERUPS)
+	{
+		powerupNo = 0;
+	}
+
+	if (!item) return;
+	dropped = Drop_Item (customer, item);
+	if (!dropped) return;
+
+	// copied from CanDamage in g_combat.c; dropping the item from the middle of the customer
+	VectorAdd (customer->absmin, customer->absmax, dropped->s.origin);
+	VectorScale (dropped->s.origin, 0.5, dropped->s.origin);
+	gi.linkentity (dropped);
+}
+
+
+// Adrenaline: the customer's patience fills back up
+void refill_patience (void)
+{
+	edict_t	*customer;
+
+	customer = find_customer ();
+	if (!customer) return;
+
+	customer->count = CUSTOMER_PATIENCE;
+	update_order ();
 }
 
 

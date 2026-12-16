@@ -181,6 +181,16 @@ qboolean Pickup_Powerup (edict_t *ent, edict_t *other)
 		}
 	}
 
+	// OVERQUAKED BEGIN
+	// in single player, powerups switch on as soon as they're picked up (see POWERUPS in g_overquaked.c)
+	// copied from the DF_INSTANT_ITEMS code above
+	if (!deathmatch->value)
+	{
+		if (!ent->item->use) return true;
+		ent->item->use (other, ent->item);
+	}
+	// OVERQUAKED END
+
 	return true;
 }
 
@@ -201,6 +211,11 @@ qboolean Pickup_Adrenaline (edict_t *ent, edict_t *other)
 
 	if (other->health < other->max_health)
 		other->health = other->max_health;
+
+	// OVERQUAKED BEGIN
+	// Adrenaline also fills the customer's patience back up (see POWERUPS in g_overquaked.c)
+	refill_patience ();
+	// OVERQUAKED END
 
 	if (!(ent->spawnflags & DROPPED_ITEM) && (deathmatch->value))
 		SetRespawn (ent, ent->item->quantity);

@@ -607,6 +607,7 @@ void Cmd_Score_f (edict_t *ent);
 // g_overquaked.c
 //
 void Cmd_StartGame_f (edict_t *ent);
+void refill_patience (void);
 // OVERQUAKED END
 
 //
