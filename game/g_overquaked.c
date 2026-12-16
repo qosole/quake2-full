@@ -1242,5 +1242,8 @@ void Cmd_StartGame_f (edict_t *ent)
 	}
 
 	gi.cprintf (ent, PRINT_HIGH, "kitchen built: %i of %i stations\n", built, NUM_STATIONS);
+
+	// Welcome screen
+	gi.centerprintf(ent, "Welcome to Overquaked!\nPress F1 for instructions on how to play");
 }
 // OVERQUAKED END
